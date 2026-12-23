@@ -144,6 +144,7 @@ SPORTS_QUARTERS = [
     ("الربع الثالث", "يناير – مارس"),
     ("الربع الرابع", "أبريل – يونيو"),
 ]
+SUPPORTED_SEASONS = ("2025-2026", "2026-2027", "2027-2028")
 
 
 @dataclass(frozen=True)
@@ -803,11 +804,15 @@ def scan_general_concepts(root_text: str, revision: int) -> dict:
     root = Path(root_text)
     records: list[dict] = []
     sources: list[str] = []
-    for season_dir in root.iterdir():
+    try:
+        season_dirs = list(root.iterdir())
+    except OSError:
+        return {"records": records, "sources": sources}
+    for season_dir in season_dirs:
         if not season_dir.is_dir() or "الانشطة" not in season_dir.name:
             continue
         season_match = re.search(r"(202\d)-(202\d)", season_dir.name)
-        if not season_match:
+        if not season_match or season_match.group(0) not in SUPPORTED_SEASONS:
             continue
         season_label = f"{season_match.group(1)}/{season_match.group(2)}"
         try:
@@ -1522,16 +1527,20 @@ def ensure_state() -> None:
 
 
 def _season_directories() -> dict[str, Path]:
-    """يعيد مجلدي الموسمين الرياضيين مرتبين بالاسم المعتمد."""
-    result: dict[str, Path] = {}
-    for path in DEFAULT_PROJECT.iterdir():
-        if not path.is_dir():
+    """يعيد مجلدات المواسم الرياضية المعتمدة مرتبة بالاسم الرسمي."""
+    found: dict[str, Path] = {}
+    try:
+        entries = list(DEFAULT_PROJECT.iterdir())
+    except OSError:
+        return found
+    for path in entries:
+        if not path.is_dir() or "الانشطة" not in path.name:
             continue
-        if "2025-2026" in path.name and "الانشطة" in path.name:
-            result["2025/2026"] = path
-        elif "2026-2027" in path.name and "الانشطة" in path.name:
-            result["2026/2027"] = path
-    return result
+        for season_key in SUPPORTED_SEASONS:
+            if season_key in path.name:
+                found[season_key.replace("-", "/")] = path
+                break
+    return {season_key.replace("-", "/"): found[season_key.replace("-", "/")] for season_key in SUPPORTED_SEASONS if season_key.replace("-", "/") in found}
 
 
 def _select_folder(path: Path) -> None:
@@ -1610,8 +1619,10 @@ def render_sidebar(files: list[dict]) -> None:
                 season_children = [child for child in season_path.iterdir() if child.is_dir()]
             except OSError:
                 season_children = []
+            season_ordinals = {1: "الأول", 2: "الثاني", 3: "الثالث", 4: "الرابع"}
+            ordinal = season_ordinals.get(season_index, str(season_index))
             with st.expander(
-                f"الموسم {'الأول' if season_index == 1 else 'الثاني'} · {season_label}",
+                f"الموسم {ordinal} · {season_label}",
                 expanded=season_index == 1,
             ):
                 if st.button("الصفحة الرئيسية للموسم", key=f"season-folder-{season_label}", width="stretch"):
@@ -1689,9 +1700,25 @@ def render_concept_statistics(concept: dict) -> None:
         st.info("لن تُعرض إحصائيات بديلة من التقارير أو أي مصدر آخر.")
         return
     seasons = sorted({record["الموسم"] for record in records}, reverse=True)
+    default_season_index = next(
+        (
+            index for index, season_name in enumerate(seasons)
+            if any(
+                kpi["الفعلي"] is not None
+                for record in records if record["الموسم"] == season_name
+                for kpi in record["مؤشرات"]
+            )
+        ),
+        0,
+    )
     filter_season, filter_quarter = st.columns([1.2, 1])
     with filter_season:
-        selected_season = st.selectbox("الموسم الرياضي", seasons, key="concept-season-filter")
+        selected_season = st.selectbox(
+            "الموسم الرياضي",
+            seasons,
+            index=default_season_index,
+            key="concept-season-filter",
+        )
     with filter_quarter:
         selected_quarter = st.selectbox(
             "الربع", ["كل الأرباع"] + [quarter for quarter, _ in SPORTS_QUARTERS],
@@ -1823,20 +1850,72 @@ def render_concept_statistics(concept: dict) -> None:
         f"المستهدف {participant_target:,} · الفعلي {participant_actual:,}",
         delta_color="off",
     )
-    # هذان المؤشران مستحدثان للموسم الحالي فقط، فلا يجوز إظهارهما
-    # عند استعراض الموسم السابق وكأنهما من بياناته.
-    if selected_season == "2026/2027":
+    season_has_safety_kpis = any(
+        "الوقاية والمعالجة" in kpi["المؤشر"] or "الحوادث أو الإصابات" in kpi["المؤشر"]
+        for record in season_records for kpi in record["مؤشرات"]
+    )
+    if season_has_safety_kpis:
+        prevention_kpis = [
+            kpi for record in filtered for kpi in record["مؤشرات"]
+            if "الوقاية والمعالجة" in kpi["المؤشر"]
+        ]
+        incident_kpis = [
+            kpi for record in filtered for kpi in record["مؤشرات"]
+            if "الحوادث أو الإصابات" in kpi["المؤشر"]
+        ]
+        prevention_targets = [
+            value * 100 if value <= 1 else value
+            for value in (kpi["المستهدف"] for kpi in prevention_kpis)
+            if value is not None
+        ]
+        prevention_actuals = [
+            value * 100 if value <= 1 else value
+            for value in (kpi["الفعلي"] for kpi in prevention_kpis)
+            if value is not None
+        ]
+        incident_targets = [
+            kpi["المستهدف"] for kpi in incident_kpis if kpi["المستهدف"] is not None
+        ]
+        incident_actuals = [
+            kpi["الفعلي"] for kpi in incident_kpis if kpi["الفعلي"] is not None
+        ]
+        prevention_target = sum(prevention_targets) / len(prevention_targets) if prevention_targets else None
+        prevention_actual = sum(prevention_actuals) / len(prevention_actuals) if prevention_actuals else None
+        incident_target_total = int(round(sum(incident_targets))) if incident_targets else None
+        incident_actual_total = int(round(sum(incident_actuals))) if incident_actuals else None
+
+        prevention_help = (
+            f"المستهدف {prevention_target:.1f}% · الفعلي {prevention_actual:.1f}%"
+            f" ({len(prevention_actuals)} فعالية موثقة)"
+            if prevention_target is not None and prevention_actual is not None
+            else (
+                f"المستهدف {prevention_target:.1f}% · لم يُوثّق التنفيذ بعد"
+                if prevention_target is not None
+                else "لا تتوفر قيم موثقة في التصور العام"
+            )
+        )
+        incident_help = (
+            f"المستهدف {incident_target_total:,} · الفعلي {incident_actual_total:,}"
+            f" ({len(incident_actuals)} فعالية موثقة)"
+            if incident_target_total is not None and incident_actual_total is not None
+            else (
+                f"المستهدف {incident_target_total:,} · لم يُوثّق التنفيذ بعد"
+                if incident_target_total is not None
+                else "لا تتوفر قيم موثقة في التصور العام"
+            )
+        )
+
         safety_columns = st.columns(2, gap="medium")
         safety_columns[0].metric(
-            "نسبة تنفيذ إجراءات الوقاية والمعالجة · 2026/2027",
-            "100%",
-            "المستهدف 100% · الفعلي 100% وفق حقل المؤشر في التصور العام",
+            f"نسبة تنفيذ إجراءات الوقاية والمعالجة · {selected_season}",
+            f"{prevention_actual:.1f}%" if prevention_actual is not None else "غير موثق",
+            prevention_help,
             delta_color="off",
         )
         safety_columns[1].metric(
-            "الحوادث أو الإصابات الجسيمة · 2026/2027",
-            "0",
-            "لم يُسجل أي حادث أو إصابة جسيمة، والحمد لله",
+            f"الحوادث أو الإصابات الجسيمة · {selected_season}",
+            f"{incident_actual_total:,}" if incident_actual_total is not None else "غير موثق",
+            incident_help,
             delta_color="off",
         )
 

@@ -13,7 +13,7 @@
 
 معرف المجلد الجذري المعتمد:
 
-`1oOgdmfprLWUku9yOIdBljxlNPk5RMGFB`
+`1NVOnNUbZZ1MtD5FiG4hzUohINjEfAgmH`
 
 ## متغيرات التشغيل
 

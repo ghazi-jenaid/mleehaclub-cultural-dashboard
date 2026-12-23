@@ -17,7 +17,7 @@ APP_DIR = Path(__file__).resolve().parent
 MIRROR_ROOT = Path(os.environ.get("COMMITTEE_PROJECT_ROOT", "/tmp/committee-project"))
 ROOT_FOLDER_ID = os.environ.get(
     "GOOGLE_DRIVE_ROOT_FOLDER_ID",
-    "1oOgdmfprLWUku9yOIdBljxlNPk5RMGFB",
+    "1NVOnNUbZZ1MtD5FiG4hzUohINjEfAgmH",
 ).strip()
 SYNC_INTERVAL = int(os.environ.get("GOOGLE_DRIVE_SYNC_SECONDS", "60"))
 
